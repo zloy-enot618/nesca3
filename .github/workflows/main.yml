@@ -1,0 +1,59 @@
+name: Build Nesca for Windows
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: |
+            base-devel
+            git
+            mingw-w64-x86_64-toolchain
+            mingw-w64-x86_64-qt5
+            mingw-w64-x86_64-libssh
+            mingw-w64-x86_64-openssl
+            mingw-w64-x86_64-curl
+
+      - name: Configure and Build with qmake
+        shell: msys2 {0}
+        run: |
+          cd $GITHUB_WORKSPACE
+          qmake nesca.pro
+          mingw32-make -j$(nproc)
+
+      - name: Collect build artifacts
+        shell: msys2 {0}
+        run: |
+          mkdir -p artifact
+          cp release/nesca.exe artifact/ 2>/dev/null || cp nesca.exe artifact/ 2>/dev/null || true
+          # 尝试使用 windeployqt 收集 Qt 运行时依赖
+          windeployqt --release artifact/nesca.exe 2>/dev/null || true
+          # 复制项目自带的 3rdparty DLL 文件（如果存在）
+          if [ -d "src/3rdparty" ]; then
+            cp src/3rdparty/*.dll artifact/ 2>/dev/null || true
+          fi
+          # 复制密码列表等运行时资源
+          if [ -d "src/pwd_lists" ]; then
+            cp -r src/pwd_lists artifact/ 2>/dev/null || true
+          fi
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nesca-windows
+          path: artifact/
