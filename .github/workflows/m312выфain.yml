@@ -1,0 +1,74 @@
+name: Build Nesca Original (UCRT64, max ignore)
+
+on:
+  push:
+    branches: [ master, main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 with UCRT64, Qt5-base and deps
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: |
+            base-devel
+            git
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-qt5-base
+            mingw-w64-ucrt-x86_64-libssh
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-curl
+
+      - name: Configure with qmake (suppress warnings)
+        shell: msys2 {0}
+        continue-on-error: true
+        run: |
+          cd $GITHUB_WORKSPACE
+          # В оригинале nesca.pro лежит в корне
+          /ucrt64/bin/qmake nesca.pro
+          if [ -f "Makefile" ]; then
+            sed -i 's/^CXXFLAGS.*/& -w -fpermissive -Wno-error/' Makefile || true
+            sed -i 's/^CFLAGS.*/& -w -fpermissive -Wno-error/' Makefile || true
+          fi
+
+      - name: Build with make -k -i (keep going, ignore errors)
+        shell: msys2 {0}
+        continue-on-error: true
+        run: |
+          cd $GITHUB_WORKSPACE
+          mingw32-make -k -i -j$(nproc) 2>&1 || true
+          echo "=== Searching for nesca.exe ==="
+          find . -name "nesca.exe" -type f -print || true
+
+      - name: Collect artifacts and DLLs (UCRT64 paths)
+        shell: msys2 {0}
+        continue-on-error: true
+        run: |
+          mkdir -p artifact
+          find . -name "nesca.exe" -type f -exec cp {} artifact/ \; 2>/dev/null || true
+
+          if [ -f "artifact/nesca.exe" ]; then
+            /ucrt64/bin/windeployqt --release artifact/nesca.exe 2>/dev/null || true
+          fi
+
+          for dll in libssh*.dll libcrypto*.dll libssl*.dll libcurl*.dll; do
+            cp /ucrt64/bin/$dll artifact/ 2>/dev/null || true
+          done
+
+          if [ -d "pwd_lists" ]; then cp -r pwd_lists artifact/; fi
+          if [ -d "3rdparty" ]; then cp 3rdparty/*.dll artifact/ 2>/dev/null || true; fi
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nesca-original-windows
+          path: artifact/
